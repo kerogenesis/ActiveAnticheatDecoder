@@ -38,7 +38,7 @@ obfstr = "0.4.6"
 num-bigint = "0.5"
 rayon = "1.10"
 thiserror = "2.0"
-walkdir = "2.5"
+walkdir = "3.0"
 camino = "1.1"
 sha1 = "0.11"
 
