@@ -503,4 +503,84 @@ mod tests {
         )]));
         assert_eq!(detail, "x.unr");
     }
+
+    fn batch_with_successes(names: &[&str]) -> BatchResult {
+        BatchResult {
+            decrypted_paths: names.iter().map(PathBuf::from).collect(),
+            failures: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn single_success_is_reported_by_name() {
+        assert_eq!(
+            summarize_batch(&batch_with_successes(&["system/Service.u"])),
+            "Service.u decrypted"
+        );
+    }
+
+    #[test]
+    fn single_key_mismatch_failure_explains_the_key_problem() {
+        let outcome = batch_with_failures(vec![key_mismatch_failure("system/Service.u")]);
+        assert_eq!(
+            summarize_batch(&outcome),
+            "Service.u failed (looks like we're missing the right key in memory for these \
+             files: Service.u)"
+        );
+    }
+
+    #[test]
+    fn single_plain_failure_has_no_detail() {
+        let outcome =
+            batch_with_failures(vec![(PathBuf::from("Maps/x.unr"), Error::NotAacContainer)]);
+        assert_eq!(summarize_batch(&outcome), "x.unr failed");
+    }
+
+    #[test]
+    fn success_and_failure_pair_names_both_files() {
+        let mut outcome = batch_with_successes(&["system/Service.u"]);
+        outcome.failures = vec![(PathBuf::from("Maps/x.unr"), Error::NotAacContainer)];
+        assert_eq!(summarize_batch(&outcome), "Service.u decrypted, x.unr failed");
+    }
+
+    #[test]
+    fn success_and_key_mismatch_pair_appends_the_detail() {
+        let mut outcome = batch_with_successes(&["system/Service.u"]);
+        outcome.failures = vec![key_mismatch_failure("Maps/x.unr")];
+        assert_eq!(
+            summarize_batch(&outcome),
+            "Service.u decrypted, x.unr failed (looks like we're missing the right key in \
+             memory for these files: x.unr)"
+        );
+    }
+
+    #[test]
+    fn all_successes_report_the_count() {
+        assert_eq!(
+            summarize_batch(&batch_with_successes(&["a/one.u", "b/two.u"])),
+            "all 2 files decrypted"
+        );
+    }
+
+    #[test]
+    fn all_failures_report_the_count_and_detail() {
+        let outcome = batch_with_failures(vec![
+            key_mismatch_failure("system/Service.u"),
+            (PathBuf::from("Maps/x.unr"), Error::NotAacContainer),
+        ]);
+        assert_eq!(
+            summarize_batch(&outcome),
+            "0 decrypted, 2 failed (looks like we're missing the right key in memory for these \
+             files: Service.u; x.unr)"
+        );
+    }
+
+    #[test]
+    fn plain_failures_list_their_names() {
+        let outcome = batch_with_failures(vec![
+            (PathBuf::from("Maps/x.unr"), Error::NotAacContainer),
+            (PathBuf::from("Maps/y.unr"), Error::NotAacContainer),
+        ]);
+        assert_eq!(summarize_batch(&outcome), "0 decrypted, 2 failed (x.unr, y.unr)");
+    }
 }
