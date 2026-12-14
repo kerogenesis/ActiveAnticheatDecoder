@@ -246,3 +246,22 @@ pub fn choose_client_root() -> Option<PathBuf> {
         },
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::com::Apartment;
+    use std::mem::ManuallyDrop;
+    use windows_sys::Win32::Foundation::S_OK;
+    use windows_sys::core::HRESULT;
+
+    const S_FALSE: HRESULT = 1;
+    const E_FAIL: HRESULT = 0x8000_4005_u32 as HRESULT;
+
+    #[test]
+    fn com_guard_accepts_both_success_codes() {
+        // ManuallyDrop keeps CoUninitialize out of the test process.
+        let _ok = ManuallyDrop::new(Apartment::adopt(S_OK).expect("S_OK is a success"));
+        let _already = ManuallyDrop::new(Apartment::adopt(S_FALSE).expect("S_FALSE is a success"));
+        assert!(Apartment::adopt(E_FAIL).is_none());
+    }
+}
