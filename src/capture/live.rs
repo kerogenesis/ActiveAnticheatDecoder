@@ -152,10 +152,29 @@ fn write_proxy(system_dir: &Path, candidates: &[String], bytes: &[u8]) -> Result
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(source) => return Err(Error::io(IoAction::Write, &path, source)),
         };
-        file.write_all(bytes).map_err(|source| Error::io(IoAction::Write, &path, source))?;
+        if let Err(source) = file.write_all(bytes) {
+            drop(file);
+            remove_partial(&path);
+            return Err(Error::io(IoAction::Write, &path, source));
+        }
         return Ok(PlantedProxy { path, backup: None });
     }
     replace_first_candidate(system_dir, candidates, bytes)
+}
+
+fn remove_partial(path: &Path) {
+    if let Err(error) = std::fs::remove_file(path)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        eprintln!("warn: could not remove partial proxy {}: {error}", path.display());
+    }
+}
+
+fn restore_backup(path: &Path, backup: &Path) {
+    remove_partial(path);
+    if let Err(error) = std::fs::rename(backup, path) {
+        eprintln!("warn: could not restore {} from {}: {error}", path.display(), backup.display());
+    }
 }
 
 fn replace_first_candidate(
@@ -180,13 +199,16 @@ fn replace_first_candidate(
         return Err(Error::ProxyNamesTaken);
     }
     std::fs::rename(&path, &backup).map_err(|source| Error::io(IoAction::Write, &path, source))?;
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .map_err(|source| Error::io(IoAction::Write, &path, source))?;
+    let mut file = match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+        Ok(file) => file,
+        Err(source) => {
+            restore_backup(&path, &backup);
+            return Err(Error::io(IoAction::Write, &path, source));
+        }
+    };
     if let Err(source) = file.write_all(bytes) {
-        let _ = std::fs::rename(&backup, &path);
+        drop(file);
+        restore_backup(&path, &backup);
         return Err(Error::io(IoAction::Write, &path, source));
     }
     Ok(PlantedProxy { path, backup: Some(backup) })
@@ -425,6 +447,19 @@ mod tests {
         assert_eq!(std::fs::read(&backup).expect("read back original dll"), b"original");
         remove_proxy(&planted);
         assert_eq!(std::fs::read(&planted.path).expect("read back restored dll"), b"original");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn restore_backup_reclaims_the_name_after_a_partial_write() {
+        let dir = scratch_dir("restore");
+        let path = dir.join("ddraw.dll");
+        let backup = dir.join("_ddraw.dll");
+        std::fs::write(&path, b"partial").expect("seed partial proxy");
+        std::fs::write(&backup, b"original").expect("seed original");
+        restore_backup(&path, &backup);
+        assert_eq!(std::fs::read(&path).expect("read restored dll"), b"original");
+        assert!(!backup.exists());
         std::fs::remove_dir_all(&dir).ok();
     }
 

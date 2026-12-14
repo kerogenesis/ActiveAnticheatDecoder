@@ -39,7 +39,7 @@ pub fn decrypt_aac_file(
 /// Hash manifest `ft_*` -> RC4 -> manifest text -> write with `_clean.txt` suffix.
 pub fn decrypt_hash_manifest_file(
     path: &Path,
-    bytes: &[u8],
+    bytes: Vec<u8>,
     root: &Path,
     output_root: &Path,
 ) -> Result<PathBuf> {

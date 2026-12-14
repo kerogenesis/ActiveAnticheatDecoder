@@ -1,6 +1,6 @@
 //! Hash manifest ft_* path: static-key RC4 over a binary manifest.
 
-use crate::crypto::{hex::to_hex, rc4, sha1};
+use crate::crypto::{rc4, sha1};
 use crate::error::{Error, Result};
 use obfstr::obfstr;
 use std::fmt::Write as _;
@@ -18,9 +18,9 @@ pub fn hash_manifest_key() -> [u8; 20] {
 }
 
 pub fn is_hash_manifest_name(file_name: &str) -> bool {
-    let prefix = obfstr!("ft_").to_owned();
+    obfstr! { let prefix = "ft_"; }
     // get(), not slicing: byte 3 can split a multibyte char ("a€x.dat").
-    file_name.get(..prefix.len()).is_some_and(|head| head.eq_ignore_ascii_case(&prefix))
+    file_name.get(..prefix.len()).is_some_and(|head| head.eq_ignore_ascii_case(prefix))
 }
 
 #[derive(Debug, Clone)]
@@ -117,15 +117,19 @@ pub fn render_manifest_text(manifest: &Manifest) -> String {
             record.id, record.kind, record.flags, record.path
         );
         for digest in &record.digests {
-            let _ = writeln!(text, "    {}", to_hex(digest));
+            text.push_str("    ");
+            for byte in digest {
+                let _ = write!(text, "{byte:02x}");
+            }
+            text.push('\n');
         }
     }
     text
 }
 
-pub fn decrypt_manifest_text(file_bytes: &[u8]) -> Result<String> {
-    let plain = rc4::crypt(file_bytes, &hash_manifest_key());
-    let manifest = parse_manifest_binary(&plain)?;
+pub fn decrypt_manifest_text(mut file_bytes: Vec<u8>) -> Result<String> {
+    rc4::crypt_in_place(&mut file_bytes, &hash_manifest_key());
+    let manifest = parse_manifest_binary(&file_bytes)?;
     Ok(render_manifest_text(&manifest))
 }
 
@@ -185,8 +189,15 @@ mod tests {
     #[test]
     fn round_trips_through_rc4() {
         let encrypted = rc4::crypt(&build_manifest_binary(), &hash_manifest_key());
-        let text = decrypt_manifest_text(&encrypted).unwrap();
+        let text = decrypt_manifest_text(encrypted).unwrap();
         assert!(text.contains("system/l2.exe"));
+    }
+
+    #[test]
+    fn renders_digests_as_lowercase_hex() {
+        let manifest = parse_manifest_binary(&build_manifest_binary()).unwrap();
+        let text = render_manifest_text(&manifest);
+        assert!(text.contains("    abcd"), "{text}");
     }
 
     #[test]

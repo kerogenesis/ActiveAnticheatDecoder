@@ -11,7 +11,7 @@ use crate::capture::acquire::{KeyOrigin, load_or_capture_key};
 use crate::client::{config, resolve_from_client_dir};
 use crate::error::{Error, IoAction, Result};
 use crate::format::{aac, manifest, pipeline};
-use crate::storage::{cache, output, scan};
+use crate::storage::{cache, output, read_aac_header, scan};
 use crate::system::term;
 
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(60);
@@ -281,7 +281,7 @@ fn scan_tree_or_report(root: &Path) -> Option<scan::ScanResult> {
     let result = scan::scan_tree(root, &mut |examined| spinner.tick_files(examined));
     spinner.finish();
     for error in &result.walk_errors {
-        term::error_line(&format!("{} {error}", obfstr!("scan walk error:")));
+        term::error_line(&format!("{} {error}", obfstr!("scan error:")));
     }
 
     let status =
@@ -342,15 +342,22 @@ fn decrypt_with_live_retry(
 }
 
 fn decode_dropped_file(path: &Path, name: &str, output_root: &Path) -> Result<PathBuf> {
-    let bytes = fs::read(path).map_err(|source| Error::io(IoAction::Read, path, source))?;
     let root = path.parent().unwrap_or(Path::new(""));
 
     if manifest::is_hash_manifest_name(name) {
-        return pipeline::decrypt_hash_manifest_file(path, &bytes, root, output_root);
+        let bytes = fs::read(path).map_err(|source| Error::io(IoAction::Read, path, source))?;
+        return pipeline::decrypt_hash_manifest_file(path, bytes, root, output_root);
     }
 
-    if aac::is_aac_container(&bytes) {
-        return Err(Error::DroppedAacNeedsClient);
+    let header = read_aac_header(path).map_err(|source| Error::io(IoAction::Read, path, source))?;
+    if let Some(header) = header
+        && aac::header_is_aac(&header)
+    {
+        let len =
+            fs::metadata(path).map_err(|source| Error::io(IoAction::Read, path, source))?.len();
+        if len > aac::PAYLOAD_OFFSET as u64 {
+            return Err(Error::DroppedAacNeedsClient);
+        }
     }
 
     Err(Error::NotAacContainer)
@@ -358,6 +365,12 @@ fn decode_dropped_file(path: &Path, name: &str, output_root: &Path) -> Result<Pa
 
 pub fn run_dropped_files(paths: &[PathBuf]) {
     let output_root = output::new_run_output_dir();
+    let suffix = obfstr!("_clean.txt").to_owned();
+    let collided = {
+        let manifests: Vec<PathBuf> =
+            paths.iter().filter(|path| output::is_hash_manifest_path(path)).cloned().collect();
+        colliding_hash_manifest_outputs(&manifests, &output_root, &suffix)
+    };
 
     term::status_line(obfstr!("+ Files:"), &format!("{} dropped files", paths.len()));
     println!();
@@ -372,7 +385,21 @@ pub fn run_dropped_files(paths: &[PathBuf]) {
                     .map(|value| value.to_string_lossy().into_owned())
                     .unwrap_or_default();
 
-                let decoded = decode_dropped_file(path, &name, &output_root);
+                let decoded = if manifest::is_hash_manifest_name(&name) {
+                    let destination = output::manifest_output_path(
+                        path.parent().unwrap_or(Path::new("")),
+                        path,
+                        &output_root,
+                        &suffix,
+                    );
+                    if collided.contains(&output_collision_key(&destination)) {
+                        Err(duplicate_output_error(&destination))
+                    } else {
+                        decode_dropped_file(path, &name, &output_root)
+                    }
+                } else {
+                    decode_dropped_file(path, &name, &output_root)
+                };
 
                 let _ = tx.send((idx, (path.to_path_buf(), name, decoded)));
             });
@@ -398,21 +425,38 @@ pub fn run_dropped_files(paths: &[PathBuf]) {
     report_outcome(&outcome, &output_root);
 }
 
+/// Normalized destination key, so case-only names collide like NTFS does.
+fn output_collision_key(path: &Path) -> String {
+    path.to_string_lossy().replace('/', "\\").to_lowercase()
+}
+
+fn duplicate_output_error(destination: &Path) -> Error {
+    Error::io(
+        IoAction::Write,
+        destination,
+        std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "another input maps to the same output file",
+        ),
+    )
+}
+
 /// Output paths shared by more than one manifest input.
 fn colliding_hash_manifest_outputs(
     paths: &[PathBuf],
     destination_root: &Path,
     suffix: &str,
-) -> HashSet<PathBuf> {
-    let mut seen = HashSet::new();
+) -> HashSet<String> {
     if paths.len() < 2 {
         return HashSet::new();
     }
+    let mut seen = HashSet::new();
     let mut collided = HashSet::new();
     for path in paths {
         let destination = destination_root.join(output::hash_manifest_name(path, suffix));
-        if !seen.insert(destination.clone()) {
-            collided.insert(destination);
+        let key = output_collision_key(&destination);
+        if !seen.insert(key.clone()) {
+            collided.insert(key);
         }
     }
     collided
@@ -426,23 +470,15 @@ pub fn run_hash_manifest_files(paths: &[PathBuf]) {
 
     paths.par_iter().for_each(|path| {
         let destination = destination_root.join(output::hash_manifest_name(path, &suffix));
-        if collided.contains(&destination) {
-            let error = Error::io(
-                IoAction::Write,
-                &destination,
-                std::io::Error::new(
-                    std::io::ErrorKind::AlreadyExists,
-                    "another input maps to the same output file",
-                ),
-            );
+        if collided.contains(&output_collision_key(&destination)) {
             let mut failures_guard = failures_mutex.lock().unwrap_or_else(|e| e.into_inner());
-            failures_guard.push((path.clone(), error));
+            failures_guard.push((path.clone(), duplicate_output_error(&destination)));
             return;
         }
 
         let decoded = fs::read(path)
             .map_err(|source| Error::io(IoAction::Read, path, source))
-            .and_then(|bytes| manifest::decrypt_manifest_text(&bytes))
+            .and_then(manifest::decrypt_manifest_text)
             .and_then(|text| output::write_output(&destination, text.as_bytes()));
 
         if let Err(error) = decoded {
@@ -602,7 +638,15 @@ mod tests {
         let paths = vec![PathBuf::from("A/ft_1.dat"), PathBuf::from("B/ft_1.dat")];
         let collided = colliding_hash_manifest_outputs(&paths, Path::new("D:/out"), "_clean.txt");
         assert_eq!(collided.len(), 1);
-        assert!(collided.contains(Path::new("D:/out/ft_1_clean.txt")));
+        assert!(collided.contains(&output_collision_key(Path::new("D:/out/ft_1_clean.txt"))));
+    }
+
+    #[test]
+    fn case_only_manifest_names_collide() {
+        let paths = vec![PathBuf::from("A/ft_1.dat"), PathBuf::from("B/FT_1.DAT")];
+        let collided = colliding_hash_manifest_outputs(&paths, Path::new("D:/out"), "_clean.txt");
+        assert_eq!(collided.len(), 1);
+        assert!(collided.contains(&output_collision_key(Path::new("D:/out/ft_1_clean.txt"))));
     }
 
     #[test]
@@ -614,5 +658,41 @@ mod tests {
             colliding_hash_manifest_outputs(&paths[..1], Path::new("D:/out"), "_clean.txt")
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn short_magic_file_stays_not_aac() {
+        let dir = std::env::temp_dir().join(format!(
+            "aac-decoder-short-magic-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let path = dir.join("short.u");
+        let mut bytes = Vec::with_capacity(aac::PAYLOAD_OFFSET);
+        bytes.extend_from_slice(b"ActiveAnticheatCrypt");
+        bytes.resize(aac::PAYLOAD_OFFSET, 0);
+        fs::write(&path, &bytes).expect("scratch file");
+        let error = decode_dropped_file(&path, "short.u", Path::new("out")).unwrap_err();
+        assert!(matches!(error, Error::NotAacContainer));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dropped_aac_file_is_detected_from_its_header() {
+        let dir = std::env::temp_dir().join(format!(
+            "aac-decoder-dropped-aac-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let path = dir.join("Service.u");
+        let mut bytes = Vec::with_capacity(aac::PAYLOAD_OFFSET + 1);
+        bytes.extend_from_slice(b"ActiveAnticheatCrypt");
+        bytes.resize(aac::PAYLOAD_OFFSET + 1, 0);
+        fs::write(&path, &bytes).expect("scratch file");
+        let error = decode_dropped_file(&path, "Service.u", Path::new("out")).unwrap_err();
+        assert!(matches!(error, Error::DroppedAacNeedsClient));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

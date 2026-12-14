@@ -9,6 +9,8 @@ pub const RSA_BLOCK_OFFSET: usize = 0x14;
 pub const RSA_BLOCK_LEN: usize = 256;
 pub const PAYLOAD_OFFSET: usize = 0x114;
 
+const RC4_KEY_LEN: usize = 20;
+
 pub fn header_is_aac(header: &[u8]) -> bool {
     let magic = obfbytes!(b"ActiveAnticheatCrypt");
     header.len() >= 20 && &header[..20] == magic
@@ -82,7 +84,7 @@ pub struct Decoded {
     pub plaintext: Vec<u8>,
 }
 
-fn rc4_key_for_file(file_bytes: &[u8], profile: &RsaProfile) -> Result<Vec<u8>> {
+fn rc4_key_for_file(file_bytes: &[u8], profile: &RsaProfile) -> Result<[u8; RC4_KEY_LEN]> {
     if !is_aac_container(file_bytes) {
         return Err(Error::NotAacContainer);
     }
@@ -97,12 +99,18 @@ fn rc4_key_for_file(file_bytes: &[u8], profile: &RsaProfile) -> Result<Vec<u8>> 
     let magic = obfbytes!(b"ActiveAnticheatCrypt");
     match message.len() {
         40 => {
-            if &message[..20] != magic {
+            if &message[..RC4_KEY_LEN] != magic {
                 return Err(Error::AacMagicMissing);
             }
-            Ok(message[20..40].to_vec())
+            let mut key = [0u8; RC4_KEY_LEN];
+            key.copy_from_slice(&message[RC4_KEY_LEN..RC4_KEY_LEN * 2]);
+            Ok(key)
         }
-        20 => Ok(message.to_vec()),
+        20 => {
+            let mut key = [0u8; RC4_KEY_LEN];
+            key.copy_from_slice(message);
+            Ok(key)
+        }
         other => Err(Error::UnexpectedRsaMessageLen { got: other }),
     }
 }
