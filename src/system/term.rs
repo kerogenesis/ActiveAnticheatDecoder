@@ -36,7 +36,7 @@ static CONSOLE_MUTEX: Mutex<()> = Mutex::new(());
 
 mod windows_console {
     use crate::system::winutil::to_wide;
-    use std::sync::OnceLock;
+    use std::sync::LazyLock;
     use windows_sys::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::Globalization::CP_UTF8;
     use windows_sys::Win32::Storage::FileSystem::{
@@ -48,11 +48,11 @@ mod windows_console {
         SetConsoleMode, SetConsoleOutputCP, SetStdHandle,
     };
 
-    static READY: OnceLock<bool> = OnceLock::new();
-    static OWNED: OnceLock<bool> = OnceLock::new();
+    static OWNED: LazyLock<bool> = LazyLock::new(|| unsafe { wire() });
 
     unsafe fn open_console_device(name: &str) -> *mut core::ffi::c_void {
         let wide = to_wide(name);
+        // SAFETY: `wide` stays NUL-terminated for the call; optional pointers are null.
         unsafe {
             CreateFileW(
                 wide.as_ptr(),
@@ -67,31 +67,22 @@ mod windows_console {
     }
 
     pub fn ensure() -> bool {
-        if READY.get().is_some() {
-            return *OWNED.get().unwrap_or(&false);
-        }
-        let owned = unsafe { wire() };
-        let _ = OWNED.set(owned);
-        let _ = READY.set(true);
-        owned
+        *OWNED
     }
 
     pub fn owns() -> bool {
-        *OWNED.get().unwrap_or(&false)
+        LazyLock::get(&OWNED).copied().unwrap_or(false)
     }
 
     unsafe fn wire() -> bool {
+        // SAFETY: every handle comes from Win32; null is the documented "none" value.
         unsafe {
             let existing = GetStdHandle(STD_OUTPUT_HANDLE);
             if !existing.is_null() && existing != INVALID_HANDLE_VALUE {
                 return false;
             }
-            let owned = if AttachConsole(ATTACH_PARENT_PROCESS) != 0 {
-                false
-            } else {
-                AllocConsole();
-                true
-            };
+            let owned =
+                if AttachConsole(ATTACH_PARENT_PROCESS) != 0 { false } else { AllocConsole() != 0 };
             let out = open_console_device("CONOUT$");
             if out != INVALID_HANDLE_VALUE {
                 SetStdHandle(STD_OUTPUT_HANDLE, out);
@@ -106,6 +97,7 @@ mod windows_console {
     }
 
     pub fn enable_ansi() -> bool {
+        // SAFETY: the console mode query/update uses a valid output handle or returns early.
         unsafe {
             SetConsoleOutputCP(CP_UTF8);
             let handle = GetStdHandle(STD_OUTPUT_HANDLE);

@@ -14,6 +14,29 @@ enum FolderPick {
     Failed,
 }
 
+/// Balances every successful `CoInitialize(Ex)`, including `S_FALSE`.
+mod com {
+    use windows_sys::Win32::Foundation::S_OK;
+    use windows_sys::core::HRESULT;
+
+    const S_FALSE: HRESULT = 1;
+
+    pub struct Apartment;
+
+    impl Apartment {
+        pub fn adopt(result: HRESULT) -> Option<Self> {
+            (result == S_OK || result == S_FALSE).then_some(Self)
+        }
+    }
+
+    impl Drop for Apartment {
+        fn drop(&mut self) {
+            // SAFETY: only built after a successful init on this thread.
+            unsafe { windows_sys::Win32::System::Com::CoUninitialize() };
+        }
+    }
+}
+
 mod modern_dialog {
     use super::FolderPick;
     use crate::system::winutil::to_wide;
@@ -23,7 +46,6 @@ mod modern_dialog {
     use windows_sys::Win32::Foundation::{HWND, S_OK};
     use windows_sys::Win32::System::Com::{
         CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
-        CoUninitialize,
     };
     use windows_sys::core::{GUID, HRESULT, PCWSTR, PWSTR};
 
@@ -40,7 +62,6 @@ mod modern_dialog {
         data4: [0xBE, 0x02, 0x9D, 0x96, 0x95, 0x32, 0xD9, 0x60],
     };
 
-    const S_FALSE: HRESULT = 1;
     const HRESULT_CANCELLED: HRESULT = 0x8007_04C7_u32 as HRESULT;
     const FOS_PICKFOLDERS: u32 = 0x20;
     const FOS_FORCEFILESYSTEM: u32 = 0x40;
@@ -83,17 +104,11 @@ mod modern_dialog {
 
     pub fn pick_folder(title: &str) -> FolderPick {
         let init = unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) };
-        if init != S_OK && init != S_FALSE {
+        let Some(_apartment) = super::com::Apartment::adopt(init) else {
             // Wrong threading model (or COM down): let the legacy dialog try.
             return FolderPick::Failed;
-        }
-        let result = unsafe { pick_folder_inner(title) };
-        if init == S_OK {
-            unsafe {
-                CoUninitialize();
-            }
-        }
-        result
+        };
+        unsafe { pick_folder_inner(title) }
     }
 
     unsafe fn pick_folder_inner(title: &str) -> FolderPick {
@@ -200,7 +215,7 @@ mod legacy_dialog {
             iImage: 0,
         };
         unsafe {
-            CoInitialize(std::ptr::null());
+            let _apartment = super::com::Apartment::adopt(CoInitialize(std::ptr::null()));
             let pidl = SHBrowseForFolderW(&info);
             if pidl.is_null() {
                 return FolderPick::Cancelled;
