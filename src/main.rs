@@ -13,7 +13,7 @@ use decoder::run;
 use decoder::system::{elevation, term, ui};
 
 fn main() {
-    let arguments: Vec<PathBuf> = env::args().skip(1).map(PathBuf::from).collect();
+    let arguments: Vec<PathBuf> = env::args_os().skip(1).map(PathBuf::from).collect();
     if arguments.is_empty() {
         if !elevation::require_elevation() {
             return;
