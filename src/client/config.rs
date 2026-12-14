@@ -171,4 +171,30 @@ mod tests {
         }
         let _ = std::fs::remove_file(&path);
     }
+
+    #[test]
+    fn key_lookup_ignores_case_and_surrounding_space() {
+        let text = "  PROXY_NAME  =  d3d9  \n";
+        assert_eq!(parse_ini_key(text, "proxy_name"), Some("d3d9".to_owned()));
+    }
+
+    #[test]
+    fn comment_only_config_has_no_values() {
+        let text = "; proxy_name = nope\n# scryde_gamekitdata_auto_decode = false\n";
+        assert_eq!(parse_ini_key(text, "proxy_name"), None);
+        assert_eq!(parse_ini_key(text, "scryde_gamekitdata_auto_decode"), None);
+    }
+
+    #[test]
+    fn overlong_proxy_name_falls_back_to_default() {
+        let long_name = "a".repeat(65);
+        let names = candidates_from(Some(long_name));
+        assert_eq!(names, vec!["ddraw.dll", "d3d9.dll", "xinput1_4.dll"]);
+    }
+
+    #[test]
+    fn dedup_ignores_the_configured_name_case() {
+        let names = candidates_from(Some("DDRAW".to_owned()));
+        assert_eq!(names, vec!["DDRAW.dll", "d3d9.dll", "xinput1_4.dll"]);
+    }
 }

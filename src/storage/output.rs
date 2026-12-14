@@ -211,4 +211,31 @@ mod tests {
         assert!(second.ends_with("ProjectB_01_01_2025"));
         let _ = fs::remove_dir_all(&parent);
     }
+
+    #[test]
+    fn civil_from_days_handles_leap_day_and_year_rollover() {
+        assert_eq!(civil_from_days(19_782), (2024, 2, 29));
+        assert_eq!(civil_from_days(19_783), (2024, 3, 1));
+        assert_eq!(civil_from_days(20_088), (2024, 12, 31));
+        assert_eq!(civil_from_days(20_089), (2025, 1, 1));
+    }
+
+    #[test]
+    fn hash_manifest_name_without_a_stem_uses_output() {
+        assert_eq!(hash_manifest_name(Path::new("/"), "_clean.txt"), "output_clean.txt");
+    }
+
+    #[test]
+    fn write_output_creates_parents_and_overwrites() {
+        let dir = std::env::temp_dir().join(format!(
+            "aac-decoder-write-output-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        let path = dir.join("nested").join("deeper").join("out.txt");
+        write_output(&path, b"first").expect("first write");
+        write_output(&path, b"second").expect("overwrite");
+        assert_eq!(fs::read(&path).expect("read back"), b"second");
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
