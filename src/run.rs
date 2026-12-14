@@ -1,6 +1,6 @@
 use obfstr::obfstr;
 use rayon::prelude::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -239,6 +239,9 @@ pub fn run_scan(picked: &Path) {
 
     let decoder_config =
         config::load_decoder_config(&output::executable_directory().join(obfstr!("config.ini")));
+    if let Some(warning) = &decoder_config.load_warning {
+        term::error_line(&format!("{} {warning}", obfstr!("config error:")));
+    }
     let auto_decode_gamekit = layout.is_scryde() && decoder_config.auto_decode_gamekit;
 
     let Some(acquired) =
@@ -395,13 +398,44 @@ pub fn run_dropped_files(paths: &[PathBuf]) {
     report_outcome(&outcome, &output_root);
 }
 
+/// Output paths shared by more than one manifest input.
+fn colliding_hash_manifest_outputs(
+    paths: &[PathBuf],
+    destination_root: &Path,
+    suffix: &str,
+) -> HashSet<PathBuf> {
+    let mut seen = HashSet::new();
+    let mut collided = HashSet::new();
+    for path in paths {
+        let destination = destination_root.join(output::hash_manifest_name(path, suffix));
+        if !seen.insert(destination.clone()) {
+            collided.insert(destination);
+        }
+    }
+    collided
+}
+
 pub fn run_hash_manifest_files(paths: &[PathBuf]) {
     let destination_root = output::executable_directory();
     let failures_mutex = Mutex::new(Vec::new());
     let suffix = obfstr!("_clean.txt").to_owned();
+    let collided = colliding_hash_manifest_outputs(paths, &destination_root, &suffix);
 
     paths.par_iter().for_each(|path| {
         let destination = destination_root.join(output::hash_manifest_name(path, &suffix));
+        if collided.contains(&destination) {
+            let error = Error::io(
+                IoAction::Write,
+                &destination,
+                std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    "another input maps to the same output file",
+                ),
+            );
+            let mut failures_guard = failures_mutex.lock().unwrap_or_else(|e| e.into_inner());
+            failures_guard.push((path.clone(), error));
+            return;
+        }
 
         let decoded = fs::read(path)
             .map_err(|source| Error::io(IoAction::Read, path, source))
@@ -558,5 +592,20 @@ mod tests {
             (PathBuf::from("Maps/y.unr"), Error::NotAacContainer),
         ]);
         assert_eq!(summarize_batch(&outcome), "0 decrypted, 2 failed (x.unr, y.unr)");
+    }
+
+    #[test]
+    fn same_named_manifests_share_an_output_path() {
+        let paths = vec![PathBuf::from("A/ft_1.dat"), PathBuf::from("B/ft_1.dat")];
+        let collided = colliding_hash_manifest_outputs(&paths, Path::new("D:/out"), "_clean.txt");
+        assert_eq!(collided.len(), 1);
+        assert!(collided.contains(Path::new("D:/out/ft_1_clean.txt")));
+    }
+
+    #[test]
+    fn distinct_manifests_do_not_collide() {
+        let paths = vec![PathBuf::from("A/ft_1.dat"), PathBuf::from("B/ft_2.dat")];
+        let collided = colliding_hash_manifest_outputs(&paths, Path::new("D:/out"), "_clean.txt");
+        assert!(collided.is_empty());
     }
 }

@@ -51,8 +51,12 @@ fn strip_inline_comment(value: &str) -> &str {
     value
 }
 
-fn read_config(config_path: &Path) -> Option<String> {
-    std::fs::read_to_string(config_path).ok()
+fn read_config(config_path: &Path) -> (Option<String>, Option<String>) {
+    match std::fs::read_to_string(config_path) {
+        Ok(text) => (Some(text), None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (None, None),
+        Err(error) => (None, Some(format!("cannot read {}: {error}", config_path.display()))),
+    }
 }
 
 fn candidates_from(configured: Option<String>) -> Vec<String> {
@@ -72,10 +76,11 @@ fn candidates_from(configured: Option<String>) -> Vec<String> {
 pub struct DecoderConfig {
     pub proxy_dll_names: Vec<String>,
     pub auto_decode_gamekit: bool,
+    pub load_warning: Option<String>,
 }
 
 pub fn load_decoder_config(config_path: &Path) -> DecoderConfig {
-    let text = read_config(config_path);
+    let (text, load_warning) = read_config(config_path);
     let proxy_dll_names = candidates_from(
         text.as_ref()
             .and_then(|text| parse_ini_key(text, obfstr!("proxy_name")))
@@ -90,7 +95,7 @@ pub fn load_decoder_config(config_path: &Path) -> DecoderConfig {
                 "false" | "0" | "no" | "n" | "off" | "disable" | "disabled"
             )
         });
-    DecoderConfig { proxy_dll_names, auto_decode_gamekit }
+    DecoderConfig { proxy_dll_names, auto_decode_gamekit, load_warning }
 }
 
 pub fn proxy_candidates(config_path: &Path) -> Vec<String> {
@@ -196,5 +201,25 @@ mod tests {
     fn dedup_ignores_the_configured_name_case() {
         let names = candidates_from(Some("DDRAW".to_owned()));
         assert_eq!(names, vec!["DDRAW.dll", "d3d9.dll", "xinput1_4.dll"]);
+    }
+
+    #[test]
+    fn unreadable_config_is_reported_but_defaults_are_used() {
+        let path =
+            std::env::temp_dir().join(format!("aac-decoder-invalid-{}.ini", std::process::id()));
+        std::fs::write(&path, [0xff, 0xfe]).expect("scratch ini");
+        let config = load_decoder_config(&path);
+        assert!(config.load_warning.is_some());
+        assert_eq!(config.proxy_dll_names, vec!["ddraw.dll", "d3d9.dll", "xinput1_4.dll"]);
+        assert!(config.auto_decode_gamekit);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn missing_config_has_no_warning() {
+        let path =
+            std::env::temp_dir().join(format!("aac-decoder-missing-{}.ini", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        assert!(load_decoder_config(&path).load_warning.is_none());
     }
 }
