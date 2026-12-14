@@ -196,15 +196,11 @@ pub fn banner() {
     term::banner();
 }
 
-fn resolve_layout_or_report(
-    picked: &Path,
-    interactive: bool,
-) -> Option<crate::client::ClientLayout> {
+fn resolve_layout_or_report(picked: &Path) -> Option<crate::client::ClientLayout> {
     let layout = resolve_from_client_dir(picked);
     if layout.is_none() {
         term::status_line(obfstr!("+ Client:"), &picked.display().to_string());
         term::error_line(obfstr!("I can't find the client here: expected system\\l2.exe..."));
-        wait_before_exit(interactive);
     }
     layout
 }
@@ -213,7 +209,6 @@ fn load_key_or_report(
     system_dir: &Path,
     exe_name: &str,
     proxy_dll_names: &[String],
-    interactive: bool,
 ) -> Option<crate::capture::acquire::CapturedKey> {
     match load_or_capture_key(system_dir, exe_name, proxy_dll_names, PROXY_DLL, CAPTURE_TIMEOUT) {
         Ok(captured_key) => Some(captured_key),
@@ -227,14 +222,13 @@ fn load_key_or_report(
             } else {
                 term::status_line(obfstr!("+ Status:"), &format!("Key capture failed: {error}"));
             }
-            wait_before_exit(interactive);
             None
         }
     }
 }
 
-pub fn run_scan(picked: &Path, interactive: bool) {
-    let Some(layout) = resolve_layout_or_report(picked, interactive) else {
+pub fn run_scan(picked: &Path) {
+    let Some(layout) = resolve_layout_or_report(picked) else {
         return;
     };
 
@@ -247,12 +241,9 @@ pub fn run_scan(picked: &Path, interactive: bool) {
         config::load_decoder_config(&output::executable_directory().join(obfstr!("config.ini")));
     let auto_decode_gamekit = layout.is_scryde() && decoder_config.auto_decode_gamekit;
 
-    let Some(acquired) = load_key_or_report(
-        system_dir,
-        &layout.exe_name,
-        &decoder_config.proxy_dll_names,
-        interactive,
-    ) else {
+    let Some(acquired) =
+        load_key_or_report(system_dir, &layout.exe_name, &decoder_config.proxy_dll_names)
+    else {
         return;
     };
     match acquired.source {
@@ -262,7 +253,7 @@ pub fn run_scan(picked: &Path, interactive: bool) {
         }
     }
 
-    let Some(scan_result) = scan_tree_or_report(root, interactive) else {
+    let Some(scan_result) = scan_tree_or_report(root) else {
         return;
     };
 
@@ -280,10 +271,9 @@ pub fn run_scan(picked: &Path, interactive: bool) {
     );
 
     report_outcome(&outcome, &output_root);
-    wait_before_exit(interactive);
 }
 
-fn scan_tree_or_report(root: &Path, interactive: bool) -> Option<scan::ScanResult> {
+fn scan_tree_or_report(root: &Path) -> Option<scan::ScanResult> {
     let mut spinner = term::Spinner::new(obfstr!("scanning tree"));
     let result = scan::scan_tree(root, &mut |examined| spinner.tick_files(examined));
     spinner.finish();
@@ -296,7 +286,6 @@ fn scan_tree_or_report(root: &Path, interactive: bool) -> Option<scan::ScanResul
     term::status_line(obfstr!("+ Status:"), &status);
 
     if result.aac.is_empty() {
-        wait_before_exit(interactive);
         return None;
     }
     Some(result)
@@ -404,7 +393,6 @@ pub fn run_dropped_files(paths: &[PathBuf]) {
     });
 
     report_outcome(&outcome, &output_root);
-    wait_before_exit(true);
 }
 
 pub fn run_hash_manifest_files(paths: &[PathBuf]) {
@@ -439,7 +427,6 @@ pub fn run_hash_manifest_files(paths: &[PathBuf]) {
         println!("    {}", path.display());
         println!("      {reason}");
     }
-    wait_before_exit(true);
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 //! Decoder library for ActiveAnticheat files.
 
 pub mod capture;
+pub mod cli;
 pub mod client;
 pub mod crypto;
 pub mod error;
