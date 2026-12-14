@@ -79,18 +79,7 @@ fn summarize_batch(outcome: &BatchResult) -> String {
         return format!("{ok_name} decrypted, {fail_name} failed");
     }
     if outcome.failures.is_empty() {
-        let decrypted_count = outcome.decrypted_paths.len();
-        if decrypted_count == 1 {
-            return obfstr!("all 1 file decrypted").to_owned();
-        }
-        return format!("all {decrypted_count} files decrypted");
-    }
-    if outcome.decrypted_paths.is_empty() {
-        return format!(
-            "0 decrypted, {} failed ({})",
-            outcome.failures.len(),
-            failure_detail(outcome)
-        );
+        return format!("all {} files decrypted", outcome.decrypted_paths.len());
     }
     format!(
         "{} decrypted, {} failed ({})",
@@ -170,13 +159,13 @@ fn decrypt_all_containers(
                         let label = if *gamekit {
                             format!("{} {relative_path}", term::gamekit_tag())
                         } else {
-                            relative_path.clone()
+                            relative_path
                         };
                         (true, label, None)
                     }
                     Err(error) => {
                         let reason = (!error.is_key_mismatch()).then(|| error.to_string());
-                        (false, relative_path.clone(), reason)
+                        (false, relative_path, reason)
                     }
                 };
                 term::print_indexed_result(position, total, &label, succeeded, err_str.as_deref());
