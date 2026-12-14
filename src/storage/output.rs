@@ -187,7 +187,7 @@ mod tests {
     }
 
     #[test]
-    fn silent_hash_manifest_output_sits_next_to_the_exe() {
+    fn hash_manifest_name_keeps_stem_and_suffix() {
         let name = hash_manifest_name(Path::new("D:/downloads/ft_1223859.dat"), "_clean.txt");
         assert_eq!(name, "ft_1223859_clean.txt");
     }
