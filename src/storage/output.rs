@@ -24,7 +24,7 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (if month <= 2 { year + 1 } else { year }, month, day)
 }
 
-fn today_stamp() -> String {
+fn utc_date_stamp() -> String {
     let seconds = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|value| value.as_secs() as i64)
@@ -59,7 +59,7 @@ fn increment_letters(current: &str) -> String {
     String::from_utf8(bytes).unwrap_or_else(|_| obfstr!("A").to_owned())
 }
 
-fn resolve_project_folder(parent: &Path, project: &str, date: &str) -> PathBuf {
+fn next_available_project_path(parent: &Path, project: &str, date: &str) -> PathBuf {
     let mut suffix = String::from("A");
     loop {
         let candidate = parent.join(format!("{project}{suffix}_{date}"));
@@ -73,8 +73,8 @@ fn resolve_project_folder(parent: &Path, project: &str, date: &str) -> PathBuf {
 pub fn new_run_output_dir() -> PathBuf {
     let mut root = executable_directory();
     root.push(obfstr!("clean_files"));
-    let date = today_stamp();
-    resolve_project_folder(&root, obfstr!("Project"), &date)
+    let date = utc_date_stamp();
+    next_available_project_path(&root, obfstr!("Project"), &date)
 }
 
 pub fn relative_display(path: &Path, base: &Path) -> String {
@@ -204,10 +204,10 @@ mod tests {
     fn taken_folder_bumps_the_letter_suffix() {
         let parent = std::env::temp_dir().join("aac-decoder-output-test");
         fs::create_dir_all(&parent).unwrap();
-        let first = resolve_project_folder(&parent, "Project", "01_01_2025");
+        let first = next_available_project_path(&parent, "Project", "01_01_2025");
         assert!(first.ends_with("ProjectA_01_01_2025"));
         fs::create_dir_all(&first).unwrap();
-        let second = resolve_project_folder(&parent, "Project", "01_01_2025");
+        let second = next_available_project_path(&parent, "Project", "01_01_2025");
         assert!(second.ends_with("ProjectB_01_01_2025"));
         let _ = fs::remove_dir_all(&parent);
     }

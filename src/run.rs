@@ -48,7 +48,7 @@ fn drain_ordered<T>(
     }
 }
 
-fn file_name_fallback(path: &Path) -> String {
+fn display_file_name(path: &Path) -> String {
     path.file_name()
         .map(|file_name| file_name.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.display().to_string())
@@ -58,18 +58,18 @@ fn summarize_batch(outcome: &BatchResult) -> String {
     let total = outcome.decrypted_paths.len() + outcome.failures.len();
     if total == 1 {
         if outcome.failures.is_empty() {
-            let name = file_name_fallback(&outcome.decrypted_paths[0]);
+            let name = display_file_name(&outcome.decrypted_paths[0]);
             return format!("{name} decrypted");
         }
-        let name = file_name_fallback(&outcome.failures[0].0);
+        let name = display_file_name(&outcome.failures[0].0);
         if outcome.failures[0].1.is_key_mismatch() {
             return format!("{name} failed ({})", failure_detail(outcome));
         }
         return format!("{name} failed");
     }
     if total == 2 && outcome.decrypted_paths.len() == 1 && outcome.failures.len() == 1 {
-        let ok_name = file_name_fallback(&outcome.decrypted_paths[0]);
-        let fail_name = file_name_fallback(&outcome.failures[0].0);
+        let ok_name = display_file_name(&outcome.decrypted_paths[0]);
+        let fail_name = display_file_name(&outcome.failures[0].0);
         if outcome.failures[0].1.is_key_mismatch() {
             return format!(
                 "{ok_name} decrypted, {fail_name} failed ({})",
@@ -102,9 +102,9 @@ fn failure_detail(outcome: &BatchResult) -> String {
     let mut other_files = Vec::new();
     for (path, error) in &outcome.failures {
         if error.is_key_mismatch() {
-            key_files.push(file_name_fallback(path));
+            key_files.push(display_file_name(path));
         } else {
-            other_files.push(file_name_fallback(path));
+            other_files.push(display_file_name(path));
         }
     }
     let mut parts = Vec::new();

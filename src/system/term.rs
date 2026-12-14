@@ -208,7 +208,7 @@ impl Spinner {
         Self { label: label.to_owned(), frame: 0, last_draw: None, active: styled() }
     }
 
-    fn ready(&mut self) -> bool {
+    fn advance_if_due(&mut self) -> bool {
         if !self.active {
             return false;
         }
@@ -227,7 +227,7 @@ impl Spinner {
     }
 
     pub fn tick_files(&mut self, count: usize) {
-        if !self.ready() {
+        if !self.advance_if_due() {
             return;
         }
         let (frame, label) = (self.current_frame(), &self.label);
@@ -236,7 +236,7 @@ impl Spinner {
     }
 
     pub fn pulse(&mut self) {
-        if !self.ready() {
+        if !self.advance_if_due() {
             return;
         }
         let (frame, label) = (self.current_frame(), &self.label);

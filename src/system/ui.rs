@@ -8,14 +8,14 @@
 use obfstr::obfstr;
 use std::path::PathBuf;
 
-enum Pick {
+enum FolderPick {
     Chosen(PathBuf),
     Cancelled,
     Failed,
 }
 
 mod modern_dialog {
-    use super::Pick;
+    use super::FolderPick;
     use crate::system::winutil::to_wide;
     use std::ffi::{OsString, c_void};
     use std::os::windows::ffi::OsStringExt;
@@ -81,11 +81,11 @@ mod modern_dialog {
         len
     }
 
-    pub fn pick_folder(title: &str) -> Pick {
+    pub fn pick_folder(title: &str) -> FolderPick {
         let init = unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) };
         if init != S_OK && init != S_FALSE {
             // Wrong threading model (or COM down): let the legacy dialog try.
-            return Pick::Failed;
+            return FolderPick::Failed;
         }
         let result = unsafe { pick_folder_inner(title) };
         if init == S_OK {
@@ -96,7 +96,7 @@ mod modern_dialog {
         result
     }
 
-    unsafe fn pick_folder_inner(title: &str) -> Pick {
+    unsafe fn pick_folder_inner(title: &str) -> FolderPick {
         let mut dialog: *mut c_void = std::ptr::null_mut();
         let hr = unsafe {
             CoCreateInstance(
@@ -108,14 +108,14 @@ mod modern_dialog {
             )
         };
         if hr != S_OK || dialog.is_null() {
-            return Pick::Failed;
+            return FolderPick::Failed;
         }
 
         let failed = |dialog: *mut c_void| {
             unsafe {
                 release(dialog);
             }
-            Pick::Failed
+            FolderPick::Failed
         };
 
         let set_options: unsafe extern "system" fn(*mut c_void, u32) -> HRESULT =
@@ -138,7 +138,7 @@ mod modern_dialog {
             unsafe {
                 release(dialog);
             }
-            return Pick::Cancelled;
+            return FolderPick::Cancelled;
         }
         if hr != S_OK {
             return failed(dialog);
@@ -161,7 +161,7 @@ mod modern_dialog {
             unsafe {
                 release(item);
             }
-            return Pick::Failed;
+            return FolderPick::Failed;
         }
         let path = unsafe {
             let text = OsString::from_wide(std::slice::from_raw_parts(raw, wide_len(raw)));
@@ -169,12 +169,12 @@ mod modern_dialog {
             release(item);
             PathBuf::from(text)
         };
-        Pick::Chosen(path)
+        FolderPick::Chosen(path)
     }
 }
 
 mod legacy_dialog {
-    use super::Pick;
+    use super::FolderPick;
     use crate::system::winutil::to_wide;
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStringExt;
@@ -186,7 +186,7 @@ mod legacy_dialog {
         SHGetPathFromIDListW,
     };
 
-    pub fn pick_folder(title: &str) -> Pick {
+    pub fn pick_folder(title: &str) -> FolderPick {
         let wide_title = to_wide(title);
         let mut display = [0u16; MAX_PATH as usize];
         let info = BROWSEINFOW {
@@ -203,17 +203,17 @@ mod legacy_dialog {
             CoInitialize(std::ptr::null());
             let pidl = SHBrowseForFolderW(&info);
             if pidl.is_null() {
-                return Pick::Cancelled;
+                return FolderPick::Cancelled;
             }
             let mut buffer = [0u16; MAX_PATH as usize];
             let ok = SHGetPathFromIDListW(pidl, buffer.as_mut_ptr());
             CoTaskMemFree(pidl.cast());
             if ok == 0 {
-                return Pick::Failed;
+                return FolderPick::Failed;
             }
             let length = buffer.iter().position(|value| *value == 0).unwrap_or(0);
             let text = OsString::from_wide(&buffer[..length]);
-            Pick::Chosen(PathBuf::from(text))
+            FolderPick::Chosen(PathBuf::from(text))
         }
     }
 }
@@ -221,13 +221,13 @@ mod legacy_dialog {
 pub fn choose_client_root() -> Option<PathBuf> {
     let title = obfstr!("Select the Lineage 2 client folder").to_owned();
     match modern_dialog::pick_folder(&title) {
-        Pick::Chosen(path) => Some(path),
-        Pick::Cancelled => None,
+        FolderPick::Chosen(path) => Some(path),
+        FolderPick::Cancelled => None,
         // The legacy dialog is still capped at MAX_PATH, but it beats no
         // dialog at all when COM is unavailable.
-        Pick::Failed => match legacy_dialog::pick_folder(&title) {
-            Pick::Chosen(path) => Some(path),
-            Pick::Cancelled | Pick::Failed => None,
+        FolderPick::Failed => match legacy_dialog::pick_folder(&title) {
+            FolderPick::Chosen(path) => Some(path),
+            FolderPick::Cancelled | FolderPick::Failed => None,
         },
     }
 }

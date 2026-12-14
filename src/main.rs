@@ -33,11 +33,11 @@ fn main() {
         return;
     }
     let CliPaths { directories, dropped_files, missing_paths } = split_cli_paths(arguments);
-    let hash_manifest_drop = !dropped_files.is_empty()
+    let only_hash_manifests = !dropped_files.is_empty()
         && directories.is_empty()
         && missing_paths.is_empty()
         && dropped_files.iter().all(|path| output::is_hash_manifest_path(path));
-    if hash_manifest_drop {
+    if only_hash_manifests {
         run::run_hash_manifest_files(&dropped_files);
         return;
     }
@@ -64,9 +64,7 @@ fn main() {
             ));
             continue;
         };
-        // Windows paths are case-insensitive,
-        // so normalize before dedup to avoid scanning
-        // and capturing the key for one client twice.
+        // Windows paths are case-insensitive; dedup one client once.
         let key = normalize_client_dir_key(layout.client_dir.as_str());
         if seen_roots.insert(key) {
             run::run_scan(layout.client_dir.as_std_path(), true);
