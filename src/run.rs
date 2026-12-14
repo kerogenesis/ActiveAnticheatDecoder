@@ -405,6 +405,9 @@ fn colliding_hash_manifest_outputs(
     suffix: &str,
 ) -> HashSet<PathBuf> {
     let mut seen = HashSet::new();
+    if paths.len() < 2 {
+        return HashSet::new();
+    }
     let mut collided = HashSet::new();
     for path in paths {
         let destination = destination_root.join(output::hash_manifest_name(path, suffix));
@@ -607,5 +610,9 @@ mod tests {
         let paths = vec![PathBuf::from("A/ft_1.dat"), PathBuf::from("B/ft_2.dat")];
         let collided = colliding_hash_manifest_outputs(&paths, Path::new("D:/out"), "_clean.txt");
         assert!(collided.is_empty());
+        assert!(
+            colliding_hash_manifest_outputs(&paths[..1], Path::new("D:/out"), "_clean.txt")
+                .is_empty()
+        );
     }
 }
