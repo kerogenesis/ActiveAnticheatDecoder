@@ -263,26 +263,31 @@ pub(super) unsafe extern "system" fn init_thread(_: *mut c_void) -> u32 {
 mod tests {
     use crate::image::parse_image;
 
-    /// The DLL under test. cargo test emits no cdylib artifact itself, so
-    /// look next to the test binary (direct -p aa_proxy build) and in the
-    /// nested-build dir the decoder build script fills
-    /// (target/proxy/..., always fresh after any decoder build).
+    /// The DLL under test. `cargo test` emits no cdylib artifact itself, so look
+    /// next to the built DLL: `target/<triple>/<profile>/` for a direct
+    /// `-p aa_proxy` build, or the nested dir the decoder build script fills
+    /// (`target/proxy/...`). The harness may live in `deps/` or in
+    /// `build/aa_proxy/<hash>/out/`, so triple and profile are taken from the
+    /// path below the nearest `target` ancestor.
     #[cfg(windows)]
     fn built_dll_path() -> std::path::PathBuf {
+        use std::ffi::OsStr;
+
         let exe = std::env::current_exe().expect("test exe");
-        // .../target/<triple>/<profile>/deps/xxx.exe
-        let profile_dir = exe.parent().and_then(|deps| deps.parent()).expect("profile");
-        let direct = profile_dir.join("aa_proxy.dll");
+        let target_dir = exe
+            .ancestors()
+            .find(|ancestor| ancestor.file_name() == Some(OsStr::new("target")))
+            .expect("target dir above the test exe");
+        let mut below_target =
+            exe.strip_prefix(target_dir).expect("test exe under target").components();
+        let (Some(triple), Some(profile)) = (below_target.next(), below_target.next()) else {
+            panic!("unexpected test exe path: {}", exe.display());
+        };
+        let direct = target_dir.join(triple).join(profile).join("aa_proxy.dll");
         if direct.is_file() {
             return direct;
         }
-        let triple_dir = profile_dir.parent().expect("triple");
-        let target_dir = triple_dir.parent().expect("target");
-        let profile_name =
-            profile_dir.file_name().and_then(|name| name.to_str()).unwrap_or("release");
-        let triple_name = triple_dir.file_name().and_then(|name| name.to_str()).unwrap_or("");
-        let nested =
-            target_dir.join("proxy").join(triple_name).join(profile_name).join("aa_proxy.dll");
+        let nested = target_dir.join("proxy").join(triple).join(profile).join("aa_proxy.dll");
         if nested.is_file() {
             return nested;
         }
