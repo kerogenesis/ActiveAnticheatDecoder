@@ -1,6 +1,7 @@
 //! Command-line path classification.
 
-use std::path::PathBuf;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
 use crate::storage::output;
 
@@ -23,16 +24,28 @@ impl CliPaths {
 
 pub fn split_cli_paths(arguments: Vec<PathBuf>) -> CliPaths {
     let mut paths = CliPaths::default();
+    let mut seen_files = HashSet::new();
     for path in arguments {
         if path.is_dir() {
             paths.directories.push(path);
         } else if path.is_file() {
-            paths.dropped_files.push(path);
+            // One input spelled twice must not look like two colliding outputs.
+            if seen_files.insert(source_key(&path)) {
+                paths.dropped_files.push(path);
+            }
         } else {
             paths.missing_paths.push(path);
         }
     }
     paths
+}
+
+/// Canonical, case-folded source key, so `.\ft_1.dat` and `C:\x\ft_1.dat` are one file.
+fn source_key(path: &Path) -> String {
+    std::fs::canonicalize(path)
+        .unwrap_or_else(|_| path.to_path_buf())
+        .to_string_lossy()
+        .to_lowercase()
 }
 
 /// Lowercase, slash-normalized client-dir key for dedup on Windows.
@@ -60,6 +73,19 @@ mod tests {
         assert_eq!(split.directories, vec![dir.join("sub")]);
         assert_eq!(split.dropped_files, vec![dir.join("sub").join("f.dat")]);
         assert_eq!(split.missing_paths, vec![missing]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_same_dropped_file_spelled_twice_is_kept_once() {
+        let dir = scratch_dir("dedup");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let file = dir.join("ft_1.dat");
+        std::fs::write(&file, b"x").expect("scratch file");
+        let split =
+            split_cli_paths(vec![file.clone(), file.clone(), dir.join(".").join("ft_1.dat")]);
+        assert_eq!(split.dropped_files, vec![file]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

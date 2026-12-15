@@ -98,7 +98,11 @@ pub fn manifest_output_path(
     output_dir: &Path,
     suffix: &str,
 ) -> PathBuf {
-    let rel = source.strip_prefix(root).unwrap_or(source);
+    // A foreign source must stay in the run folder: joining an absolute path
+    // replaces the base and would write next to the input instead.
+    let Ok(rel) = source.strip_prefix(root) else {
+        return output_dir.join(hash_manifest_name(source, suffix));
+    };
     let mut destination = output_dir.join(rel);
     destination.set_file_name(hash_manifest_name(source, suffix));
     destination
@@ -158,6 +162,10 @@ mod tests {
         let foreign = mirrored_output_path(root, Path::new("/elsewhere/evil.u"), out);
         assert_eq!(foreign, PathBuf::from("/out/evil.u"));
         assert!(!foreign.to_string_lossy().contains("elsewhere"));
+        let manifest =
+            manifest_output_path(root, Path::new("/elsewhere/ft_1.dat"), out, "_clean.txt");
+        assert_eq!(manifest, PathBuf::from("/out/ft_1_clean.txt"));
+        assert!(!manifest.to_string_lossy().contains("elsewhere"));
     }
 
     #[test]
