@@ -70,3 +70,33 @@ pub fn scan_tree(root: &Path, on_progress: &mut dyn FnMut(usize)) -> ScanResult 
 
     ScanResult { aac, files_examined, walk_errors }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_a_container_below_nested_folders_and_counts_every_file() {
+        let root =
+            std::env::temp_dir().join(format!("aac-scan-{}-{}", std::process::id(), line!()));
+        let _ = std::fs::remove_dir_all(&root);
+        let deep = root.join("system").join("nested").join("level");
+        std::fs::create_dir_all(&deep).expect("scratch dirs");
+        let mut container = Vec::new();
+        container.extend_from_slice(b"ActiveAnticheatCrypt");
+        container.resize(aac::PAYLOAD_OFFSET + 1, 0);
+        std::fs::write(deep.join("Service.u"), &container).expect("container");
+        std::fs::write(root.join("tiny.dat"), b"no").expect("short file");
+        std::fs::write(root.join("notes.txt"), [0u8; 64]).expect("plain file");
+
+        let mut ticks = 0;
+        let result = scan_tree(&root, &mut |_| ticks += 1);
+
+        assert_eq!(result.aac.len(), 1);
+        assert!(result.aac[0].path.ends_with("Service.u"), "{:?}", result.aac[0].path);
+        assert_eq!(result.files_examined, 3);
+        assert_eq!(ticks, 3);
+        assert!(result.walk_errors.is_empty(), "{:?}", result.walk_errors);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
